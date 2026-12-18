@@ -1,6 +1,6 @@
 /* Service worker: HANYA menyimpan cangkang aplikasi (HTML, CSS, JS, ikon). Tidak pernah menyimpan panggilan API,
    data siswa, atau sesi (Prompt Master 5.1). Naikkan VERSI_CACHE setiap rilis agar pembaruan terdeteksi. */
-const VERSI_CACHE = "sme-cangkang-0.1.0";
+const VERSI_CACHE = "sme-cangkang-0.1.1";
 const CANGKANG = ["./", "index.html", "app.css", "app.js", "config.js", "manifest.webmanifest", "logo-sme.png", "logo-sekolah.png", "ikon/ikon-192.png", "ikon/ikon-512.png", "ikon/apple-touch-icon.png", "ikon/favicon-32.png"];
 
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(VERSI_CACHE).then((c) => c.addAll(CANGKANG))); });

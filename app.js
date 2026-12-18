@@ -30,11 +30,25 @@
     var t = $("#toast"); t.textContent = m; t.className = "toast" + (bahaya ? " bahaya" : ""); t.hidden = false;
     clearTimeout(toast.t); toast.t = setTimeout(function () { t.hidden = true; }, 4500);
   }
+  /* Dialog. fn tiap tombol: false = tetap terbuka; Promise = tunggu (galatnya tampil DI DALAM dialog); hasil "TETAP" = jangan tutup. */
   function dlg(judul, isi, aksi) {
     var d = $("#dlg"); d.textContent = "";
-    d.appendChild(h("h2", { id: "dlgJudul" }, judul)); d.appendChild(isi);
+    var gal = h("div", { class: "galat", role: "alert", tabindex: "-1" });
+    d.appendChild(h("h2", { id: "dlgJudul" }, judul)); d.appendChild(isi); d.appendChild(gal);
     var bar = h("div", { class: "dlgaksi" }); (aksi || [{ t: "Tutup", sek: 1 }]).forEach(function (x) {
-      bar.appendChild(h("button", { class: "btn" + (x.sek ? " sek" : "") + (x.bahaya ? " bahaya" : ""), type: "button", onclick: function () { if (!x.fn || x.fn() !== false) d.close(); } }, x.t));
+      var btn = h("button", { class: "btn" + (x.sek ? " sek" : "") + (x.bahaya ? " bahaya" : ""), type: "button" }, x.t);
+      btn.addEventListener("click", function () {
+        gal.textContent = "";
+        var r = x.fn ? x.fn() : undefined;
+        if (r === false) return;
+        if (r && typeof r.then === "function") {
+          btn.disabled = true;
+          r.then(function (v) { if (v !== "TETAP") d.close(); }, function (e) { gal.textContent = e && e.message ? e.message : "Terjadi kesalahan"; gal.focus(); btn.disabled = false; });
+          return;
+        }
+        d.close();
+      });
+      bar.appendChild(btn);
     }); d.appendChild(bar);
     if (!d.open) d.showModal();
   }
@@ -102,7 +116,7 @@
   function layarGanti(wajib) {
     var lama = sandiInput("glama", "Kata sandi lama", "current-password"), baru = sandiInput("gbaru", "Kata sandi baru", "new-password"), ulang = sandiInput("gulang", "Ulangi", "new-password");
     var gal = h("div", { class: "galat", role: "alert" }), siswa = PROFIL.jenis === "SISWA";
-    var btn = h("button", { class: "btn", type: "button" }, "Simpan kata sandi baru");
+    var btn = h("button", { class: "btn penuh", type: "button" }, "Simpan kata sandi baru");
     btn.addEventListener("click", function () {
       gal.textContent = "";
       if (baru.inp.value !== ulang.inp.value) { gal.textContent = "Pengulangan tidak sama"; return; }
@@ -113,8 +127,8 @@
     var bag = h("div", {}, h("h2", {}, "Ganti kata sandi"),
       siswa ? h("p", { class: "kecil" }, "PIN baru: 6 angka, tidak mudah ditebak.") : h("p", { class: "kecil" }, "Minimal 10 karakter, memuat huruf dan angka."),
       h("label", { for: "glama" }, siswa ? "PIN lama" : "Kata sandi lama"), lama.el, h("label", { for: "gbaru" }, siswa ? "PIN baru" : "Kata sandi baru"), baru.el,
-      h("label", { for: "gulang" }, "Ulangi"), ulang.el, gal, h("div", { class: "dlgaksi" }, btn));
-    if (wajib) tampil(h("main", { class: "isi" }, h("div", { class: "card" }, h("p", {}, "Demi keamanan, ganti kata sandi sementara Anda sebelum melanjutkan."), bag, h("button", { class: "btn sek", type: "button", onclick: keluar }, "Keluar"))));
+      h("label", { for: "gulang" }, "Ulangi"), ulang.el, gal, h("div", { class: "tombol-tumpuk" }, btn, wajib ? h("button", { class: "btn sek penuh", type: "button", onclick: keluar }, "Keluar") : null));
+    if (wajib) tampil(h("main", { class: "isi sempit" }, h("div", { class: "card" }, h("p", {}, "Demi keamanan, ganti kata sandi sementara Anda sebelum melanjutkan."), bag)));
     return bag;
   }
   function keluar() {
@@ -164,7 +178,7 @@
   var LAYAR = {};
   LAYAR.beranda = function (isi) {
     var w = PROFIL.waktuServer;
-    var kartu = [h("div", { class: "card" }, h("h3", {}, "Status sistem"), h("p", {}, "Versi ", CFG.VERSI || "-", " (paket ", "F1", ")"), h("p", { class: "kecil" }, "Waktu server: ", waktu(w)),
+    var kartu = [h("div", { class: "card" }, h("h3", {}, "Status sistem"), h("p", {}, "Versi ", PROFIL.versi || "-", " (paket F1)"), h("p", { class: "kecil" }, "Waktu server: ", waktu(w)),
       h("p", { class: "kecil" }, "Sesi berlaku sampai: ", waktu(PROFIL.kedaluwarsa))),
       h("div", { class: "card" }, h("h3", {}, "Tahap pengerjaan"), h("p", { class: "kecil" }, "Menu data ekskul belum tersedia; dikerjakan bertahap."),
         h("ul", { class: "periksa" }, TAHAP.map(function (x) { return h("li", {}, h("span", { class: "chip " + (x[2] ? "ok" : "tunggu") }, x[2] ? "Aktif" : "Belum (" + x[1] + ")"), " ", x[0]); })))];
@@ -193,12 +207,15 @@
             if (a.terkunci) aksi.push(h("button", { class: "btn sek kecil", type: "button", onclick: function (e) { sibuk(e.target, "...", function () { return apiS("apiAdminBukaKunci", a.id); }).then(function () { toast("Kunci dibuka"); pindah("akun"); }).catch(function (x) { toast(x.message, true); }); } }, "Buka kunci"));
             aksi.push(h("button", { class: "btn sek kecil", type: "button", onclick: function () { ubahStatus(a); } }, a.status === "AKTIF" ? "Nonaktifkan" : "Aktifkan"));
           }
-          daftar.appendChild(h("div", { class: "card akun" }, h("div", {}, h("b", {}, a.nama), h("div", { class: "kecil" }, a.idLogin, " · ", PERAN[a.peran] || a.peran)),
-            h("div", {}, h("span", { class: "chip " + (a.status === "AKTIF" ? "ok" : "bahaya") }, a.status), a.terkunci ? h("span", { class: "chip tunggu" }, " Terkunci") : null, a.wajibGanti ? h("span", { class: "chip tunggu" }, " Belum ganti sandi") : null), h("div", { class: "aksi" }, aksi)));
+          daftar.appendChild(h("div", { class: "card akun-kartu" },
+            h("div", { class: "akun-info" }, h("b", {}, a.nama), h("div", { class: "kecil" }, a.idLogin, " · ", PERAN[a.peran] || a.peran),
+              h("div", { class: "chips" }, h("span", { class: "chip " + (a.status === "AKTIF" ? "ok" : "bahaya") }, a.status), a.terkunci ? h("span", { class: "chip tunggu" }, "Terkunci") : null, a.wajibGanti ? h("span", { class: "chip tunggu" }, "Belum ganti sandi") : null),
+              h("div", { class: "kecil" }, "Terakhir masuk: ", a.terakhirLogin ? waktu(a.terakhirLogin) : "belum pernah")),
+            aksi.length ? h("div", { class: "aksi" }, aksi) : null));
         });
       }
       cari.addEventListener("input", gambar); gambar();
-      ganti(isi, h("div", {}, h("div", { class: "akun" }, h("h2", {}, "Akun pengguna"), d.bisaKelola ? h("button", { class: "btn", type: "button", onclick: formAkun }, "Tambah akun") : null), cari, h("div", { class: "kecil" }, d.daftar.length + " akun"), daftar));
+      ganti(isi, h("div", {}, h("div", { class: "kepala" }, h("h2", {}, "Akun pengguna"), d.bisaKelola ? h("button", { class: "btn", type: "button", onclick: formAkun }, "Tambah akun") : null), cari, h("p", { class: "kecil jumlah" }, d.daftar.length + " akun"), daftar));
     });
   };
   var PERAN = { ADMIN: "Admin", KEPSEK: "Kepala Sekolah", KOORDINATOR: "Koordinator", PEMBINA: "Pembina", SISWA: "Siswa" };
@@ -212,8 +229,8 @@
     if (a.status === "AKTIF") {
       var al = h("input", { id: "alasan", maxlength: 200, "aria-label": "Alasan" });
       dlg("Nonaktifkan " + a.nama, h("div", {}, h("label", { for: "alasan" }, "Alasan (wajib)"), al), [{ t: "Batal", sek: 1 }, { t: "Nonaktifkan", bahaya: 1, fn: function () {
-        if (!al.value.trim()) { toast("Alasan wajib diisi", true); return false; }
-        apiS("apiAdminUbahStatus", a.id, "NONAKTIF", al.value).then(function () { toast("Akun dinonaktifkan"); pindah("akun"); }).catch(function (e) { toast(e.message, true); });
+        if (!al.value.trim()) return Promise.reject(new Error("Alasan wajib diisi"));
+        return apiS("apiAdminUbahStatus", a.id, "NONAKTIF", al.value).then(function () { toast("Akun dinonaktifkan"); pindah("akun"); });
       } }]);
     } else apiS("apiAdminUbahStatus", a.id, "AKTIF", "").then(function () { toast("Akun diaktifkan"); pindah("akun"); }).catch(function (e) { toast(e.message, true); });
   }
@@ -225,7 +242,7 @@
     jenis.addEventListener("change", function () { var s = jenis.value === "SISWA"; pw.hidden = s; idLabel.textContent = s ? "NISN (10 angka)" : "ID masuk (NIY atau email)"; });
     dlg("Tambah akun", h("div", {}, h("label", { for: "fj" }, "Jenis akun"), jenis, h("label", { for: "fn" }, "Nama lengkap"), nama, idLabel, idl, pw), [{ t: "Batal", sek: 1 }, { t: "Buat akun", fn: function () {
       var f = { jenis: jenis.value, nama: nama.value, idLogin: idl.value, peran: peran.value, niy: niy.value };
-      apiS("apiAdminBuatAkun", f).then(function (r) { dlgSandi("Akun dibuat", r.idLogin, r.sandiAwal); pindah("akun"); }).catch(function (e) { toast(e.message, true); });
+      return apiS("apiAdminBuatAkun", f).then(function (r) { pindah("akun"); dlgSandi("Akun dibuat", r.idLogin, r.sandiAwal); return "TETAP"; });
     } }]);
   }
 
@@ -279,8 +296,8 @@
     ganti(isi, h("div", {}, h("h2", {}, "Profil"),
       h("div", { class: "card" }, h("p", {}, h("b", {}, PROFIL.nama)), h("p", { class: "kecil" }, PROFIL.peranLabel, " · ", PROFIL.idLogin)),
       h("div", { class: "card" }, layarGanti(false)),
-      h("div", { class: "card" }, h("img", { src: "logo-sme.png", alt: "Logo SME", width: 72, height: 69 }), h("h3", {}, "Tentang aplikasi"),
-        h("p", {}, "SME - Sistem Manajemen Ekskul"), h("p", { class: "kecil" }, "Versi ", CFG.VERSI || "-", " (F1, fondasi)"), h("p", { class: "kecil" }, "© 2026 SDIT Al-Istiqomah Prabumulih")),
+      h("div", { class: "card" }, h("img", { src: "logo-sme.png", alt: "Logo SME", width: 96, height: 96 }), h("h3", {}, "Tentang aplikasi"),
+        h("p", {}, "SME - Sistem Manajemen Ekskul"), h("p", { class: "kecil" }, "Versi ", PROFIL.versi || "-", " (F1, fondasi)"), h("p", { class: "kecil" }, "© 2026 SDIT Al-Istiqomah Prabumulih")),
       h("button", { class: "btn sek", type: "button", onclick: keluar }, "Keluar")));
   };
 
