@@ -55,6 +55,7 @@
   function konfirmasi(judul, teks, tombol) { return new Promise(function (ok) { var sudah = false; dlg(judul, h("p", {}, teks), [{ t: "Batal", sek: 1, fn: function () { ok(false); } }, { t: tombol || "Ya", fn: function () { ok(true); } }]); }); }
 
   /* ---------- pembungkus API ---------- */
+  function simpanProfil() { try { localStorage.setItem("sme.profil", JSON.stringify(PROFIL)); } catch (e) { } }
   var UKUR = [], NAV = 0, CACHE_LAYAR = {}, QAKUN = "";
   var UBAH_AKUN = { apiAdminBuatAkun: 1, apiAdminResetSandi: 1, apiAdminUbahStatus: 1, apiAdminBukaKunci: 1 };
   function hapusCache(k) { if (k) delete CACHE_LAYAR[k]; else CACHE_LAYAR = {}; }
@@ -66,7 +67,8 @@
       .catch(function () { throw new GalatApp(navigator.onLine ? "Server tidak dapat dihubungi atau terlalu lama menjawab. Coba lagi." : "Anda sedang offline. Sambungkan internet lalu coba lagi.", "JARINGAN"); })
       .then(function (r) { clearTimeout(tm); return r.json().catch(function () { throw new GalatApp("Jawaban server tidak terbaca", "SERVER"); }); })
       .then(function (j) {
-        UKUR.unshift({ fn: fn, total: Math.round(performance.now() - t0), server: j.ms }); if (UKUR.length > 8) UKUR.pop();
+        UKUR.unshift({ fn: fn, total: Math.round(performance.now() - t0), server: j.ms }); if (UKUR.length > 12) UKUR.pop();
+        if (fn === "apiMasuk" && j.ok) { try { localStorage.setItem("sme.ukurMasuk", JSON.stringify({ total: Math.round(performance.now() - t0), server: j.ms })); } catch (e) { } }
         if (UBAH_AKUN[fn] && j.ok) hapusCache("akun");
         if (fn === "apiPengaturanSimpan" && j.ok) hapusCache("pengaturan");
         if (!j.ok) { if (j.kode === "SESI" && TOKEN) { hapusSesi(); toast(j.error, true); layarLogin(); } throw new GalatApp(j.error, j.kode); }
@@ -79,7 +81,7 @@
     return Promise.resolve().then(fn).finally(function () { btn.disabled = false; btn.textContent = asal; });
   }
   function simpanSesi(t) { TOKEN = t; try { localStorage.setItem(KUNCI, t); } catch (e) { /* mode privat: sesi hanya di memori */ } }
-  function hapusSesi() { TOKEN = null; PROFIL = null; hapusCache(); try { localStorage.removeItem(KUNCI); } catch (e) { } }
+  function hapusSesi() { TOKEN = null; PROFIL = null; hapusCache(); try { localStorage.removeItem("sme.profil"); } catch (e) { } try { localStorage.removeItem(KUNCI); } catch (e) { } }
 
   /* ---------- izin di klien (hanya untuk menu; server tetap memeriksa) ---------- */
   function punya(m, a) { var s = (PROFIL && PROFIL.izin[m]) || ""; return s.split(" ").indexOf(a) >= 0; }
@@ -102,7 +104,7 @@
     function kirim() {
       if (btn.disabled) return; gal.textContent = "";
       sibuk(btn, "Memeriksa...", function () { return api("apiMasuk", [id.value, sp.inp.value, navigator.userAgent.slice(0, 80)]); })
-        .then(function (d) { simpanSesi(d.token); PROFIL = d.profil; sp.inp.value = ""; mulaiApp(); })
+        .then(function (d) { simpanSesi(d.token); PROFIL = d.profil; simpanProfil(); sp.inp.value = ""; mulaiApp(); })
         .catch(function (e) { gal.textContent = e.message; sp.inp.value = ""; cek(); });
     }
     sp.inp.addEventListener("keydown", function (e) { if (e.key === "Enter") kirim(); });
@@ -128,7 +130,7 @@
       gal.textContent = "";
       if (baru.inp.value !== ulang.inp.value) { gal.textContent = "Pengulangan tidak sama"; return; }
       sibuk(btn, "Menyimpan...", function () { return apiS("apiGantiSandi", lama.inp.value, baru.inp.value); })
-        .then(function () { toast("Kata sandi diganti"); PROFIL.wajibGanti = false; if (wajib) mulaiApp(); else { [lama, baru, ulang].forEach(function (x) { x.inp.value = ""; }); } })
+        .then(function () { toast("Kata sandi diganti"); PROFIL.wajibGanti = false; simpanProfil(); if (wajib) mulaiApp(); else { [lama, baru, ulang].forEach(function (x) { x.inp.value = ""; }); } })
         .catch(function (e) { gal.textContent = e.message; });
     });
     var bag = h("div", {}, h("h2", {}, "Ganti kata sandi"),
@@ -167,6 +169,16 @@
         h("div", { class: "u" }, h("div", {}, PROFIL.nama), h("div", { class: "kecil" }, PROFIL.peranLabel))),
       h("main", {}, isi), bawah)));
     pindah(MENU.some(function (m) { return m.id === TAB; }) ? TAB : "beranda");
+    setTimeout(prefetch, 1200);
+  }
+  /* Isi cache layar di latar belakang (satu per satu) agar kunjungan pertama ke menu terasa seketika. */
+  var PRA = { akun: ["apiAdminDaftarAkun"], pengaturan: ["apiPengaturanDaftar"] };
+  function prefetch() {
+    var urut = MENU.map(function (m) { return m.id; }).filter(function (k) { return PRA[k] && !CACHE_LAYAR[k]; });
+    (function lanjut() {
+      var k = urut.shift(); if (!k || !TOKEN) return;
+      apiS(PRA[k][0]).then(function (d) { if (!CACHE_LAYAR[k]) CACHE_LAYAR[k] = { d: d }; }, function () { }).then(lanjut);
+    })();
   }
   function pindah(t) {
     TAB = t; var nav = ++NAV;
@@ -317,13 +329,17 @@
     return muat();
   };
 
+  function infoMasuk() {
+    var m = null; try { m = JSON.parse(localStorage.getItem("sme.ukurMasuk") || "null"); } catch (e) { }
+    return m ? h("p", {}, h("b", {}, "Masuk terakhir: "), (m.total / 1000).toFixed(1) + " s total, " + (m.server === undefined ? "-" : (m.server / 1000).toFixed(1)) + " s di server") : null;
+  }
   LAYAR.profil = function (isi) {
     ganti(isi, h("div", {}, h("h2", {}, "Profil"),
       h("div", { class: "card" }, h("p", {}, h("b", {}, PROFIL.nama)), h("p", { class: "kecil" }, PROFIL.peranLabel, " · ", PROFIL.idLogin)),
       h("div", { class: "card" }, layarGanti(false)),
       h("div", { class: "card" }, h("img", { src: "logo-sme.png", alt: "Logo SME", width: 96, height: 96 }), h("h3", {}, "Tentang aplikasi"),
         h("p", {}, "SME - Sistem Manajemen Ekskul"), h("p", { class: "kecil" }, "Versi ", PROFIL.versi || "-", " (F1, fondasi)"), h("p", { class: "kecil" }, "© 2026 SDIT Al-Istiqomah Prabumulih")),
-      h("div", { class: "card" }, h("h3", {}, "Kecepatan (diagnostik)"), h("p", { class: "kecil" }, "Waktu tiap permintaan ke server. Tangkap layar bagian ini bila diminta."),
+      h("div", { class: "card" }, h("h3", {}, "Kecepatan (diagnostik)"), h("p", { class: "kecil" }, "Waktu tiap permintaan ke server. Tangkap layar bagian ini bila diminta."), infoMasuk(),
         UKUR.length ? h("div", { class: "gulir" }, h("table", { class: "tabel" }, h("thead", {}, h("tr", {}, ["Fungsi", "Total", "Di server"].map(function (x) { return h("th", {}, x); }))),
           h("tbody", {}, UKUR.map(function (u) { return h("tr", {}, h("td", {}, u.fn.replace(/^api/, "")), h("td", {}, (u.total / 1000).toFixed(1) + " s"), h("td", {}, u.server === undefined ? "-" : (u.server / 1000).toFixed(1) + " s")); })))) : h("p", { class: "kecil" }, "Belum ada data.")),
       h("button", { class: "btn sek", type: "button", onclick: keluar }, "Keluar")));
@@ -338,6 +354,14 @@
     var min = new Promise(function (r) { setTimeout(r, 700); });
     if (!t) return min.then(function () { layarLogin(); });
     TOKEN = t;
+    var pc = null; try { pc = JSON.parse(localStorage.getItem("sme.profil") || "null"); } catch (e) { }
+    if (pc && pc.id && !pc.wajibGanti) {            // buka seketika dari profil tersimpan, verifikasi di latar belakang
+      PROFIL = pc; mulaiApp();
+      return api("apiProfil", [t]).then(function (p) {
+        var beda = JSON.stringify(p.izin) !== JSON.stringify(PROFIL.izin) || p.wajibGanti !== PROFIL.wajibGanti;
+        PROFIL = p; simpanProfil(); if (beda) mulaiApp();
+      }).catch(function () { /* SESI ditangani api(); gangguan jaringan: tetap di layar */ });
+    }
     return Promise.all([api("apiProfil", [t]).then(function (p) { return { p: p }; }).catch(function (e) { return { e: e }; }), min]).then(function (x) {
       var r = x[0];
       if (r.p) { PROFIL = r.p; return mulaiApp(); }
