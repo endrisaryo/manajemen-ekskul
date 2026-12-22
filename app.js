@@ -55,13 +55,20 @@
   function konfirmasi(judul, teks, tombol) { return new Promise(function (ok) { var sudah = false; dlg(judul, h("p", {}, teks), [{ t: "Batal", sek: 1, fn: function () { ok(false); } }, { t: tombol || "Ya", fn: function () { ok(true); } }]); }); }
 
   /* ---------- pembungkus API ---------- */
+  var UKUR = [], NAV = 0, CACHE_LAYAR = {}, QAKUN = "";
+  var UBAH_AKUN = { apiAdminBuatAkun: 1, apiAdminResetSandi: 1, apiAdminUbahStatus: 1, apiAdminBukaKunci: 1 };
+  function hapusCache(k) { if (k) delete CACHE_LAYAR[k]; else CACHE_LAYAR = {}; }
   function api(fn, args) {
+    var t0 = performance.now();
     if (!CFG.API_URL || CFG.API_URL.indexOf("GANTI") === 0) return Promise.reject(new GalatApp("Alamat server belum diisi di config.js", "KONFIG"));
     var ac = new AbortController(), tm = setTimeout(function () { ac.abort(); }, 30000);
     return fetch(CFG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ fn: fn, args: args || [] }), signal: ac.signal, redirect: "follow", credentials: "omit" })
       .catch(function () { throw new GalatApp(navigator.onLine ? "Server tidak dapat dihubungi atau terlalu lama menjawab. Coba lagi." : "Anda sedang offline. Sambungkan internet lalu coba lagi.", "JARINGAN"); })
       .then(function (r) { clearTimeout(tm); return r.json().catch(function () { throw new GalatApp("Jawaban server tidak terbaca", "SERVER"); }); })
       .then(function (j) {
+        UKUR.unshift({ fn: fn, total: Math.round(performance.now() - t0), server: j.ms }); if (UKUR.length > 8) UKUR.pop();
+        if (UBAH_AKUN[fn] && j.ok) hapusCache("akun");
+        if (fn === "apiPengaturanSimpan" && j.ok) hapusCache("pengaturan");
         if (!j.ok) { if (j.kode === "SESI" && TOKEN) { hapusSesi(); toast(j.error, true); layarLogin(); } throw new GalatApp(j.error, j.kode); }
         return j.data;
       });
@@ -72,7 +79,7 @@
     return Promise.resolve().then(fn).finally(function () { btn.disabled = false; btn.textContent = asal; });
   }
   function simpanSesi(t) { TOKEN = t; try { localStorage.setItem(KUNCI, t); } catch (e) { /* mode privat: sesi hanya di memori */ } }
-  function hapusSesi() { TOKEN = null; PROFIL = null; try { localStorage.removeItem(KUNCI); } catch (e) { } }
+  function hapusSesi() { TOKEN = null; PROFIL = null; hapusCache(); try { localStorage.removeItem(KUNCI); } catch (e) { } }
 
   /* ---------- izin di klien (hanya untuk menu; server tetap memeriksa) ---------- */
   function punya(m, a) { var s = (PROFIL && PROFIL.izin[m]) || ""; return s.split(" ").indexOf(a) >= 0; }
@@ -162,18 +169,33 @@
     pindah(MENU.some(function (m) { return m.id === TAB; }) ? TAB : "beranda");
   }
   function pindah(t) {
-    TAB = t;
+    TAB = t; var nav = ++NAV;
     document.querySelectorAll("[data-t]").forEach(function (b) { if (b.dataset.t === t) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
     var isi = $("#isi"); isi.textContent = ""; isi.appendChild(h("p", { class: "kecil" }, "Memuat..."));
     var f = LAYAR[t] || LAYAR.beranda;
     Promise.resolve().then(function () { return f(isi); }).catch(function (e) {
-      if (TOKEN) { isi.textContent = ""; isi.appendChild(h("div", { class: "card" }, h("p", { class: "galat" }, e.message), h("button", { class: "btn sek", type: "button", onclick: function () { pindah(t); } }, "Coba lagi"))); }
+      if (TOKEN && nav === NAV) { isi.textContent = ""; isi.appendChild(h("div", { class: "card" }, h("p", { class: "galat" }, e.message), h("button", { class: "btn sek", type: "button", onclick: function () { pindah(t); } }, "Coba lagi"))); }
     });
     isi.focus({ preventScroll: true });
   }
   function ganti(isi, node) { if (!isi.isConnected) return; isi.textContent = ""; isi.appendChild(node); }
 
   /* ---------- layar ---------- */
+  function skeleton() {
+    return h("div", {}, h("div", { class: "skel judul" }), [1, 2].map(function () { return h("div", { class: "card" }, h("div", { class: "skel baris" }), h("div", { class: "skel baris pendek" })); }));
+  }
+  /* Tampilkan data lama dari cache layar SEGERA, lalu segarkan di latar belakang (bila berubah, gambar ulang). */
+  function tampilData(isi, kunci, ambil, gambar) {
+    var nav = NAV, c = CACHE_LAYAR[kunci];
+    function aktif() { return nav === NAV && isi.isConnected; }
+    isi.textContent = "";
+    if (c) gambar(isi, c.d); else isi.appendChild(skeleton());
+    return ambil().then(function (d) {
+      var sama = c && JSON.stringify(c.d) === JSON.stringify(d);
+      CACHE_LAYAR[kunci] = { d: d };
+      if (aktif() && !sama) { isi.textContent = ""; gambar(isi, d); }
+    }, function (e) { if (!aktif()) return; if (c) toast(e.message, true); else throw e; });
+  }
   var TAHAP = [["Fondasi: masuk, peran, pengaturan, audit", "F1", true], ["Data master dan kalender", "F2"], ["Pendaftaran ekskul", "F3"], ["Kehadiran, QR, dokumentasi", "F4"], ["Izin dan pengganti", "F5"], ["Laporan dan cetak", "F6"], ["Penilaian", "F7"], ["Pengumuman dan pesan", "F8"]];
   var LAYAR = {};
   LAYAR.beranda = function (isi) {
@@ -193,8 +215,8 @@
       h("p", { class: "kecil" }, "Sampaikan langsung kepada pengguna. Jangan kirim lewat WhatsApp atau grup.")),
       [{ t: "Salin", sek: 1, fn: function () { if (navigator.clipboard) navigator.clipboard.writeText(sandi).then(function () { toast("Disalin"); }); return false; } }, { t: "Selesai" }]);
   }
-  LAYAR.akun = function (isi) {
-    return apiS("apiAdminDaftarAkun").then(function (d) {
+  function gambarAkun(isi, d) {
+    {
       var cari = h("input", { type: "search", placeholder: "Cari nama atau ID", "aria-label": "Cari akun" }), daftar = h("div", { class: "daftar-akun" });
       function gambar() {
         var q = cari.value.trim().toLowerCase(); daftar.textContent = "";
@@ -214,10 +236,11 @@
             aksi.length ? h("div", { class: "aksi" }, aksi) : null));
         });
       }
-      cari.addEventListener("input", gambar); gambar();
+      cari.value = QAKUN; cari.addEventListener("input", function () { QAKUN = cari.value; gambar(); }); gambar();
       ganti(isi, h("div", {}, h("div", { class: "kepala" }, h("h2", {}, "Akun pengguna"), d.bisaKelola ? h("button", { class: "btn", type: "button", onclick: formAkun }, "Tambah akun") : null), cari, h("p", { class: "kecil jumlah" }, d.daftar.length + " akun"), daftar));
-    });
-  };
+    }
+  }
+  LAYAR.akun = function (isi) { return tampilData(isi, "akun", function () { return apiS("apiAdminDaftarAkun"); }, gambarAkun); };
   var PERAN = { ADMIN: "Admin", KEPSEK: "Kepala Sekolah", KOORDINATOR: "Koordinator", PEMBINA: "Pembina", SISWA: "Siswa" };
   function resetSandi(a, btn) {
     konfirmasi("Reset kata sandi", "Buat kata sandi sementara baru untuk " + a.nama + "? Sesi aktifnya akan dicabut.", "Reset").then(function (y) {
@@ -246,8 +269,8 @@
     } }]);
   }
 
-  LAYAR.pengaturan = function (isi) {
-    return apiS("apiPengaturanDaftar").then(function (d) {
+  function gambarPengaturan(isi, d) {
+    {
       var grup = []; d.item.forEach(function (x) { if (grup.indexOf(x.grup) < 0) grup.push(x.grup); });
       var inputs = {};
       var kotak = grup.map(function (g, i) {
@@ -274,8 +297,10 @@
       var flag = h("details", { class: "card" }, h("summary", {}, "Fitur (hanya baca di F1)"), d.flag.map(function (f) { return h("p", {}, h("span", { class: "chip " + (f.aktif === "YA" ? "ok" : "") }, f.aktif), " ", f.kunci, h("span", { class: "kecil" }, " - " + f.keterangan)); }));
       ganti(isi, h("div", {}, h("h2", {}, "Pengaturan"), d.bisaUbah ? null : h("p", { class: "kecil" }, "Anda hanya dapat melihat."), kotak, flag,
         d.bisaUbah ? h("div", { class: "aksi" }, simpan, cekBtn) : null, gal));
-    });
-  };
+    }
+  }
+  LAYAR.pengaturan = function (isi) { return tampilData(isi, "pengaturan", function () { return apiS("apiPengaturanDaftar"); }, gambarPengaturan); };
+
 
   LAYAR.audit = function (isi) {
     var q = h("input", { type: "search", placeholder: "Saring jenis aksi (mis. LOGIN)", "aria-label": "Saring aksi" }), hasil = h("div", { class: "gulir" });
@@ -298,6 +323,9 @@
       h("div", { class: "card" }, layarGanti(false)),
       h("div", { class: "card" }, h("img", { src: "logo-sme.png", alt: "Logo SME", width: 96, height: 96 }), h("h3", {}, "Tentang aplikasi"),
         h("p", {}, "SME - Sistem Manajemen Ekskul"), h("p", { class: "kecil" }, "Versi ", PROFIL.versi || "-", " (F1, fondasi)"), h("p", { class: "kecil" }, "© 2026 SDIT Al-Istiqomah Prabumulih")),
+      h("div", { class: "card" }, h("h3", {}, "Kecepatan (diagnostik)"), h("p", { class: "kecil" }, "Waktu tiap permintaan ke server. Tangkap layar bagian ini bila diminta."),
+        UKUR.length ? h("div", { class: "gulir" }, h("table", { class: "tabel" }, h("thead", {}, h("tr", {}, ["Fungsi", "Total", "Di server"].map(function (x) { return h("th", {}, x); }))),
+          h("tbody", {}, UKUR.map(function (u) { return h("tr", {}, h("td", {}, u.fn.replace(/^api/, "")), h("td", {}, (u.total / 1000).toFixed(1) + " s"), h("td", {}, u.server === undefined ? "-" : (u.server / 1000).toFixed(1) + " s")); })))) : h("p", { class: "kecil" }, "Belum ada data.")),
       h("button", { class: "btn sek", type: "button", onclick: keluar }, "Keluar")));
   };
 

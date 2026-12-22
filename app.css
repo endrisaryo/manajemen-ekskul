@@ -62,3 +62,7 @@ input::-ms-reveal,input::-ms-clear{display:none}
 .btn.penuh{width:100%}.tombol-tumpuk{display:flex;flex-direction:column;gap:10px;margin-top:18px}
 .isi.sempit{max-width:480px;padding-top:32px}
 dialog .galat{margin-top:12px}
+
+.skel{background:linear-gradient(90deg,#dfe9fb 25%,#eef4ff 50%,#dfe9fb 75%);background-size:200% 100%;animation:kilau 1.2s infinite;border-radius:8px}
+.skel.judul{height:28px;width:40%;margin:0 0 14px}.skel.baris{height:18px;margin:6px 0}.skel.pendek{width:55%}
+@keyframes kilau{to{background-position:-200% 0}}
